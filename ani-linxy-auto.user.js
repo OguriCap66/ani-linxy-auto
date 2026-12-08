@@ -2,8 +2,8 @@
 // @name         四万分之一 自动领包 / 开爆
 // @name:en      Ani Linxy Auto Claim & Open
 // @namespace    https://ani.linxy.dev/
-// @version      1.0.1
-// @description  在 ani.linxy.dev 上自动领取市场卡包、基础包、黄金名人包和宝箱，并自动开包翻卡。1.0.1：可选「优先全开」（星辰不足 5 仍单开）。
+// @version      1.0.2
+// @description  在 ani.linxy.dev 上自动领取市场卡包、基础包、黄金名人包和宝箱，并自动开包翻卡。1.0.2：优先全开时若只剩 1 包仍单开。
 // @author       自动抽卡
 // @license      MIT
 // @homepageURL  https://github.com/OguriCap66/ani-linxy-auto
@@ -441,10 +441,16 @@
     return Number.isFinite(n) ? Math.max(0, Number(n)) : 0;
   }
 
-  // 全开：开着「优先全开」、开包开着、星辰 ≥ 5，且没有要保留的黄金名人包时才用。
+  function openablePackCount(save) {
+    return openableInventory(save).reduce((sum, item) => sum + item.count, 0);
+  }
+
+  // 全开：开着「优先全开」、开包开着、星辰 ≥ 5、可开包 ≥ 2，且没有要保留的黄金名人包时才用。
   function canPreferAllOpen(save) {
     if (!preferAllOpen || !openOn) return false;
     if (stardustBalance(save) < ALL_OPEN_MIN_STARDUST) return false;
+    // 只有 1 包时全开没意义，强制单开
+    if (openablePackCount(save) < 2) return false;
     // 保留黄金名人包时全开会把保留包也开掉 → 禁止
     if (keepGoldFamous && reservedGoldCount(save) > 0) return false;
     return true;
@@ -1325,7 +1331,7 @@
         <div class="ani-row"><span>优先全开</span><button type="button" class="ani-switch ani-prefer-all" aria-pressed="false"><i></i></button></div>
         <div class="ani-row"><span>后台保活</span><button type="button" class="ani-switch ani-keepalive" aria-pressed="false"><i></i></button></div>
         <p class="ani-status"></p>
-        <p class="ani-tip">只会点领取、开包、宝箱和安全弹窗，不会点星辰兑换 / 礼物码 / 名字包输入。名字包与（可选）黄金名人包会跳过。优先全开需星辰≥5；保留黄金名人包时仍单开。${KEEPALIVE_HINT}</p>
+        <p class="ani-tip">只会点领取、开包、宝箱和安全弹窗，不会点星辰兑换 / 礼物码 / 名字包输入。名字包与（可选）黄金名人包会跳过。优先全开需星辰≥5 且至少 2 包；只剩 1 包或保留黄金名人包时仍单开。${KEEPALIVE_HINT}</p>
       </div>
     `;
     document.documentElement.appendChild(widget);
