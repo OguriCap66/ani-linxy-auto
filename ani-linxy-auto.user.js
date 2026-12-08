@@ -2,8 +2,8 @@
 // @name         四万分之一 自动领包 / 开爆
 // @name:en      Ani Linxy Auto Claim & Open
 // @namespace    https://ani.linxy.dev/
-// @version      1.0.0
-// @description  在 ani.linxy.dev 上自动领取市场卡包、基础包、黄金名人包和宝箱，并自动开包翻卡。1.0.0：加上 GitHub 自动更新地址。
+// @version      1.0.1
+// @description  在 ani.linxy.dev 上自动领取市场卡包、基础包、黄金名人包和宝箱，并自动开包翻卡。1.0.1：可选「优先全开」（星辰不足 5 仍单开）。
 // @author       自动抽卡
 // @license      MIT
 // @homepageURL  https://github.com/OguriCap66/ani-linxy-auto
@@ -24,6 +24,8 @@
   const CLAIM_KEY = 'ani.linxy:auto:claim';
   const OPEN_KEY = 'ani.linxy:auto:open';
   const KEEP_GOLD_KEY = 'ani.linxy:auto:keep-gold-famous';
+  const PREFER_ALL_OPEN_KEY = 'ani.linxy:auto:prefer-all-open';
+  const ALL_OPEN_MIN_STARDUST = 5;
   const UI_COLLAPSED_KEY = 'ani.linxy:auto:ui-collapsed';
   const KEEPALIVE_HINT = '点「后台保活」会弹出小窗；开着小窗时可切到后台继续领包开包。关掉小窗就会停止保活。';
   const ACTION_GAP_MS = 480;
@@ -40,6 +42,7 @@
   let claimOn = readFlag(CLAIM_KEY, true);
   let openOn = readFlag(OPEN_KEY, true);
   let keepGoldFamous = readFlag(KEEP_GOLD_KEY, true);
+  let preferAllOpen = readFlag(PREFER_ALL_OPEN_KEY, false);
   let lastActionAt = 0;
   let statusText = '已就绪';
   let pipWin = null;
@@ -433,8 +436,67 @@
     return robustClick(candidates[0]);
   }
 
+  function stardustBalance(save) {
+    const n = save && save.stardust;
+    return Number.isFinite(n) ? Math.max(0, Number(n)) : 0;
+  }
+
+  // 全开：开着「优先全开」、开包开着、星辰 ≥ 5，且没有要保留的黄金名人包时才用。
+  function canPreferAllOpen(save) {
+    if (!preferAllOpen || !openOn) return false;
+    if (stardustBalance(save) < ALL_OPEN_MIN_STARDUST) return false;
+    // 保留黄金名人包时全开会把保留包也开掉 → 禁止
+    if (keepGoldFamous && reservedGoldCount(save) > 0) return false;
+    return true;
+  }
+
+  // 游戏的「全开」确认弹窗：#dialog 标题为「全开」，确认按钮 [data-all-go]。
+  function allOpenDialog() {
+    const dialog = byId('dialog');
+    if (!dialog || !dialog.open) return null;
+    const title = norm(byId('dialogTitle') && byId('dialogTitle').textContent);
+    if (title !== '全开' && !dialog.querySelector('[data-all-go]')) return null;
+    return dialog;
+  }
+
+  function allOpenGoButton(dialog) {
+    if (!dialog) return null;
+    return [...dialog.querySelectorAll('[data-all-go]')]
+      .find((btn) => isEnabled(btn) && isOnScreen(btn) && !btn.hidden) || null;
+  }
+
+  // 处理全开确认弹窗。返回 true 表示本轮已动作。
+  function confirmAllOpenDialog(save) {
+    const dialog = allOpenDialog();
+    if (!dialog) return false;
+    if (!preferAllOpen || !openOn) return false; // 用户自己点开的全开弹窗，不插手
+    const go = allOpenGoButton(dialog);
+    if (go) {
+      if (!canPreferAllOpen(save)) return false; // 有确认按钮但条件不满足：不点，留给用户
+      statusText = '正在确认全开';
+      return robustClick(go);
+    }
+    // 没有确认按钮（星辰不够开）：关掉弹窗改单开
+    try { dialog.close(); } catch { /* ignore */ }
+    if (dialog.open) return false;
+    statusText = '全开不可用，改单开';
+    return true;
+  }
+
+  function tryPreferAllOpen(save) {
+    if (currentScreen() !== 'home') return false;
+    if (!canPreferAllOpen(save)) return false;
+    if (document.body && document.body.classList.contains('chest-collecting')) return false;
+    const allOpen = byId('allOpen');
+    if (!allOpen || allOpen.hidden || !isEnabled(allOpen) || !isOnScreen(allOpen)) return false;
+    statusText = '正在全开';
+    return robustClick(allOpen);
+  }
+
   function progressOpen(save) {
     const screen = currentScreen();
+
+    if (confirmAllOpenDialog(save)) return true;
 
     if (screen === 'result') {
       const again = byId('againButton');
@@ -462,6 +524,8 @@
 
     if (screen !== 'home') return false;
     if (document.body && document.body.classList.contains('chest-collecting')) return false;
+
+    if (tryPreferAllOpen(save)) return true;
 
     if (selectOpenableTrayPack(save)) {
       statusText = keepGoldFamous ? '已跳过保留包，改开其他包' : '正在切换卡包';
@@ -1147,6 +1211,12 @@
     const saveForProgress = readSave();
     noteProgress(saveForProgress);
 
+    if (confirmAllOpenDialog(saveForProgress)) {
+      lastActionAt = Date.now();
+      setStatus(statusText);
+      return;
+    }
+
     if (dismissDialogs()) {
       lastActionAt = Date.now();
       setStatus('已关闭弹窗');
@@ -1252,9 +1322,10 @@
         <div class="ani-row"><span>自动领包</span><button type="button" class="ani-switch ani-claim" aria-pressed="false"><i></i></button></div>
         <div class="ani-row"><span>自动开爆</span><button type="button" class="ani-switch ani-open" aria-pressed="false"><i></i></button></div>
         <div class="ani-row"><span>保留黄金名人包</span><button type="button" class="ani-switch ani-keep-gold" aria-pressed="false"><i></i></button></div>
+        <div class="ani-row"><span>优先全开</span><button type="button" class="ani-switch ani-prefer-all" aria-pressed="false"><i></i></button></div>
         <div class="ani-row"><span>后台保活</span><button type="button" class="ani-switch ani-keepalive" aria-pressed="false"><i></i></button></div>
         <p class="ani-status"></p>
-        <p class="ani-tip">只会点领取、开包、宝箱和安全弹窗，不会点星辰兑换 / 礼物码 / 名字包输入。名字包与（可选）黄金名人包会跳过。${KEEPALIVE_HINT}</p>
+        <p class="ani-tip">只会点领取、开包、宝箱和安全弹窗，不会点星辰兑换 / 礼物码 / 名字包输入。名字包与（可选）黄金名人包会跳过。优先全开需星辰≥5；保留黄金名人包时仍单开。${KEEPALIVE_HINT}</p>
       </div>
     `;
     document.documentElement.appendChild(widget);
@@ -1263,12 +1334,15 @@
       const claimBtn = widget.querySelector('.ani-claim');
       const openBtn = widget.querySelector('.ani-open');
       const keepBtn = widget.querySelector('.ani-keep-gold');
+      const allBtn = widget.querySelector('.ani-prefer-all');
       claimBtn.classList.toggle('on', claimOn);
       openBtn.classList.toggle('on', openOn);
       keepBtn.classList.toggle('on', keepGoldFamous);
+      allBtn.classList.toggle('on', preferAllOpen);
       claimBtn.setAttribute('aria-pressed', String(claimOn));
       openBtn.setAttribute('aria-pressed', String(openOn));
       keepBtn.setAttribute('aria-pressed', String(keepGoldFamous));
+      allBtn.setAttribute('aria-pressed', String(preferAllOpen));
       setStatus(claimOn || openOn ? statusText : '已暂停');
     };
 
@@ -1294,6 +1368,12 @@
       event.stopPropagation();
       keepGoldFamous = !keepGoldFamous;
       writeFlag(KEEP_GOLD_KEY, keepGoldFamous);
+      syncSwitches();
+    });
+    widget.querySelector('.ani-prefer-all').addEventListener('click', (event) => {
+      event.stopPropagation();
+      preferAllOpen = !preferAllOpen;
+      writeFlag(PREFER_ALL_OPEN_KEY, preferAllOpen);
       syncSwitches();
     });
     widget.querySelector('.ani-keepalive').addEventListener('click', (event) => {
